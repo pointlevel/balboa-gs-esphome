@@ -1,5 +1,6 @@
 #include "balboa_gs.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -145,6 +146,7 @@ void BalboaGS::loop() {
 
   this->check_water_candidate_();
   this->handle_temperature_steps_();
+  this->verify_temperature_();
   this->handle_mode_change_();
 }
 
@@ -269,21 +271,73 @@ void BalboaGS::press_button(uint8_t code) {
 }
 
 void BalboaGS::set_target_temperature(float temperature) {
+  temperature = roundf(temperature * 2.0f) / 2.0f;  // panelen stegar 0,5 °C
+  temperature = std::max(TEMP_MIN, std::min(TEMP_MAX, temperature));
+  this->desired_target_ = temperature;
+  this->verify_attempts_ = 0;
+  this->awaiting_readout_ = false;
   if (std::isnan(this->target_temperature_)) {
-    ESP_LOGW(TAG, "Måltemperaturen är inte känd ännu, läser av den. Försök igen om en stund.");
-    this->press_button(BTN_TEMP_UP);
+    // Okänd måltemperatur: ett tryck visar den, sedan planeras resten vid kontrollen
+    ESP_LOGI(TAG, "Måltemperaturen är okänd, läser av den innan ändring till %.1f", temperature);
+    if (this->temp_presses_left_ == 0 && this->store_.pending_button == BTN_NONE)
+      this->press_button(BTN_TEMP_UP);
+    this->awaiting_readout_ = true;
+    this->verify_at_ms_ = millis() + VERIFY_DELAY_MS;
     return;
   }
-  temperature = roundf(temperature * 2.0f) / 2.0f;  // panelen stegar 0,5 °C
-  const float diff = temperature - this->target_temperature_;
-  if (fabsf(diff) < 0.25f)
+  this->plan_temperature_steps_();
+}
+
+void BalboaGS::plan_temperature_steps_() {
+  const float diff = this->desired_target_ - this->target_temperature_;
+  if (fabsf(diff) < 0.25f) {
+    this->desired_target_ = NAN;
+    this->temp_presses_left_ = 0;
     return;
+  }
   this->temp_direction_ = diff > 0 ? 1 : -1;
   // Ett väcktryck om panelen inte redan är i inställningsläget, sedan ett tryck per 0,5 °C
   this->temp_presses_left_ = (this->in_temp_menu_() ? 0 : 1) + (uint8_t) lroundf(fabsf(diff) * 2.0f);
   this->last_temp_press_ms_ = 0;
-  ESP_LOGI(TAG, "Ändrar måltemperatur %.1f -> %.1f (%u tryck)", this->target_temperature_, temperature,
+  this->verify_at_ms_ = 0;
+  ESP_LOGI(TAG, "Ändrar måltemperatur %.1f -> %.1f (%u tryck)", this->target_temperature_, this->desired_target_,
            this->temp_presses_left_);
+}
+
+void BalboaGS::verify_temperature_() {
+  if (std::isnan(this->desired_target_) || this->verify_at_ms_ == 0)
+    return;
+  if (this->temp_presses_left_ > 0 || this->store_.pending_button != BTN_NONE)
+    return;
+  const uint32_t now = millis();
+  if ((int32_t) (now - this->verify_at_ms_) < 0)
+    return;
+  this->verify_at_ms_ = 0;
+  if (std::isnan(this->target_temperature_)) {
+    ESP_LOGW(TAG, "Kunde inte läsa av måltemperaturen, ger upp ändringen till %.1f", this->desired_target_);
+    this->desired_target_ = NAN;
+    return;
+  }
+  if (fabsf(this->desired_target_ - this->target_temperature_) < 0.25f) {
+    ESP_LOGI(TAG, "Måltemperatur %.1f bekräftad", this->target_temperature_);
+    this->desired_target_ = NAN;
+    return;
+  }
+  if (this->awaiting_readout_) {
+    this->awaiting_readout_ = false;  // första avläsningen, inte en rättning
+    this->plan_temperature_steps_();
+    return;
+  }
+  if (this->verify_attempts_ >= VERIFY_MAX_ATTEMPTS) {
+    ESP_LOGW(TAG, "Panelen visar %.1f i stället för %.1f efter %u rättningar, ger upp", this->target_temperature_,
+             this->desired_target_, this->verify_attempts_);
+    this->desired_target_ = NAN;
+    return;
+  }
+  this->verify_attempts_++;
+  ESP_LOGW(TAG, "Panelen visar %.1f i stället för %.1f, rättar (försök %u)", this->target_temperature_,
+           this->desired_target_, this->verify_attempts_);
+  this->plan_temperature_steps_();
 }
 
 bool BalboaGS::in_temp_menu_() const {
@@ -297,15 +351,18 @@ void BalboaGS::step_temperature(int8_t direction) {
     ESP_LOGW(TAG, "Ingen kontakt med panelen, knapptryck ignoreras");
     return;
   }
-  const bool in_menu = this->in_temp_menu_();
-  if (this->temp_presses_left_ > 0 && this->temp_direction_ == direction) {
-    this->temp_presses_left_++;  // flera snabba tryck i rad läggs på kön
-  } else {
+  const float step = direction > 0 ? 0.5f : -0.5f;
+  // Bygger på en pågående ändring, så att flera snabba tryck läggs ihop
+  const float base = !std::isnan(this->desired_target_) ? this->desired_target_ : this->target_temperature_;
+  if (std::isnan(base)) {
+    // Okänd måltemperatur: väck panelen och ta ett steg, utan kontroll
     this->temp_direction_ = direction > 0 ? 1 : -1;
-    this->temp_presses_left_ = in_menu ? 1 : 2;
+    this->temp_presses_left_ = this->in_temp_menu_() ? 1 : 2;
     this->last_temp_press_ms_ = 0;
+    ESP_LOGD(TAG, "Temp %s utan känd måltemperatur", direction > 0 ? "upp" : "ner");
+    return;
   }
-  ESP_LOGD(TAG, "Temp %s, %s", direction > 0 ? "upp" : "ner", in_menu ? "redan i inställningsläge" : "väcker panelen först");
+  this->set_target_temperature(base + step);
 }
 
 void BalboaGS::handle_temperature_steps_() {
@@ -317,6 +374,8 @@ void BalboaGS::handle_temperature_steps_() {
   this->last_temp_press_ms_ = now;
   this->press_button(this->temp_direction_ > 0 ? BTN_TEMP_UP : BTN_TEMP_DOWN);
   this->temp_presses_left_--;
+  if (this->temp_presses_left_ == 0 && !std::isnan(this->desired_target_))
+    this->verify_at_ms_ = now + VERIFY_DELAY_MS;  // kontrollera när panelen hunnit visa resultatet
 }
 
 void BalboaGS::decode_frame_(const uint8_t *bits) {

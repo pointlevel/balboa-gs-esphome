@@ -24,7 +24,7 @@ esp8266:
   board: d1_mini            # use d1_mini_pro for the Pro version
 
 external_components:
-  - source: github://pointlevel/balboa-gs-esphome@v0.1.1
+  - source: github://pointlevel/balboa-gs-esphome@v0.1.2
     components: [balboa_gs]
 
 logger:
@@ -77,15 +77,23 @@ balboa_gs:
   heater:
     name: "Värme"
     id: spa_heater
+    on_state:
+      - component.update: spa_power
   pump1:
     name: "Pump 1"
     id: spa_pump1
+    on_state:
+      - component.update: spa_power
   pump2:
     name: "Pump 2"
     id: spa_pump2
+    on_state:
+      - component.update: spa_power
   blower:
     name: "Blåsmaskin"
     id: spa_blower
+    on_state:
+      - component.update: spa_power
   light:
     name: "Belysning"
   filtration:
@@ -184,7 +192,7 @@ sensor:
     device_class: power
     state_class: measurement
     accuracy_decimals: 0
-    update_interval: 10s
+    update_interval: 10s       # also updated immediately when heater, pumps or blower change
     lambda: |-
       if (!id(spa_connected).state) return {};
       float w = ${circ_w} + ${base_w};
@@ -197,6 +205,7 @@ sensor:
     name: "Energi (uppskattad)"
     sensor: spa_power
     time_unit: h
+    integration_method: left   # power is a step function; exact with immediate updates
     unit_of_measurement: kWh
     device_class: energy
     state_class: total_increasing

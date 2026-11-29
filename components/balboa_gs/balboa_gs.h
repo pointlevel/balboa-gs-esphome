@@ -151,6 +151,18 @@ class BalboaGS : public Component {
   uint32_t last_temp_press_ms_{0};
   static const uint32_t TEMP_PRESS_INTERVAL_MS = 500;
 
+  // Kontroll efter ändring: panelen missar ibland ett tryck
+  void plan_temperature_steps_();
+  void verify_temperature_();
+  float desired_target_{NAN};
+  uint8_t verify_attempts_{0};
+  bool awaiting_readout_{false};
+  uint32_t verify_at_ms_{0};
+  static const uint32_t VERIFY_DELAY_MS = 1500;
+  static const uint8_t VERIFY_MAX_ATTEMPTS = 3;
+  static constexpr float TEMP_MIN = 26.0f;
+  static constexpr float TEMP_MAX = 40.0f;
+
   uint32_t first_frame_ms_{0};
   bool setpoint_probed_{false};
 
