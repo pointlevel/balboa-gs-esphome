@@ -151,14 +151,22 @@ class BalboaGS : public Component {
   uint32_t last_temp_press_ms_{0};
   static const uint32_t TEMP_PRESS_INTERVAL_MS = 500;
 
-  // Kontroll efter ändring: panelen missar ibland ett tryck
+  // Kontroll efter ändring: panelen missar ibland ett tryck. Efter trycken väntar
+  // komponenten tills panelen lämnat inställningsläget, läser av måltemperaturen
+  // med ett "visa"-tryck och rättar utifrån den färska avläsningen.
+  enum TempPhase : uint8_t { TP_IDLE, TP_PRESSING, TP_WAIT_CLOSE, TP_READOUT };
   void plan_temperature_steps_();
   void verify_temperature_();
+  void start_readout_();
+  TempPhase temp_phase_{TP_IDLE};
+  uint32_t phase_ms_{0};
+  uint32_t last_target_seen_ms_{0};
   float desired_target_{NAN};
   uint8_t verify_attempts_{0};
-  bool awaiting_readout_{false};
-  uint32_t verify_at_ms_{0};
-  static const uint32_t VERIFY_DELAY_MS = 1500;
+  uint8_t readout_retries_{0};
+  static const uint32_t MENU_CLOSE_MS = 3500;          // panelen lämnar menyn ca 3 s efter sista trycket
+  static const uint32_t WAIT_CLOSE_TIMEOUT_MS = 10000;
+  static const uint32_t READOUT_MS = 1500;
   static const uint8_t VERIFY_MAX_ATTEMPTS = 3;
   static constexpr float TEMP_MIN = 26.0f;
   static constexpr float TEMP_MAX = 40.0f;

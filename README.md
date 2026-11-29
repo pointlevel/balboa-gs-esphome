@@ -20,7 +20,7 @@ The component sits between the panel and the controller on the panel's RJ45 cabl
 | Heater, pump 1, pump 2, blower, light, filtration, filter cycle 1/2, standard mode, economy mode | binary sensors | Decoded from the display bus. The heater keeps its previous state while the panel shows the set point, because the panel lights the heat icon then even when the heater is off |
 | Panel connection | binary sensor | Off if no frames have been received for 2 s |
 | Raw bits 29–71 | text sensor | Diagnostics for mapping unknown bits |
-| Target temperature control | `number` (template) | Steps the set point in 0.5 °C increments, then reads the panel back and re-presses if it missed a press (up to 3 corrections) |
+| Target temperature control | `number` (template) | Steps the set point in 0.5 °C increments, then reads the panel back and corrects it if a press was missed (up to 3 corrections). A full change takes about 6–10 s |
 | Temp up / down | buttons (template) | One press = one 0.5 °C step. The extra "wake" press the panel needs is sent automatically, and the result is verified like the target temperature control |
 | Heat mode | `select` (template) | Standard / Economy / Sleep, verified against the status bits |
 | Light, pump 1, pump 2, blower, Mode, Time | buttons (template) | Same as pressing the panel button |
@@ -106,7 +106,7 @@ Sensor keys: `water_temperature`, `target_temperature`, `display`, `raw_bits`, `
 | Method | Description |
 |---|---|
 | `step_temperature(int8_t dir)` | Changes the set point by one 0.5 °C step (`1` or `-1`). Sends the extra wake press only when needed, and verifies the result |
-| `set_target_temperature(float t)` | Steps to the given set point (clamped to 26–40 °C). About 1.5 s after the last press it compares the panel's set point with the request and sends the missing presses, up to 3 times |
+| `set_target_temperature(float t)` | Steps to the given set point (clamped to 26–40 °C). Afterwards it waits for the panel to leave the set-point display, shows the set point again with a press that changes nothing, and corrects from that fresh reading (up to 3 times). A new request while a change is running only updates the goal |
 | `get_target_temperature()`, `get_water_temperature()` | Last known values, `NAN` if unknown |
 | `set_heat_mode(std::string)`, `get_heat_mode()` | `"Standard"`, `"Economy"` or `"Sleep"` |
 | `press_button(uint8_t code)` | Raw press. Constants: `BTN_MODE`, `BTN_TEMP_UP`, `BTN_TEMP_DOWN`, `BTN_LIGHT`, `BTN_PUMP1`, `BTN_PUMP2`, `BTN_BLOWER`, `BTN_TIME` in the `esphome::balboa_gs` namespace |

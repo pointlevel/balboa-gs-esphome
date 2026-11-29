@@ -200,7 +200,7 @@ void BalboaGS::handle_mode_change_() {
         return;
       }
       // Vänta tills andra knapptryck är klara
-      if (this->store_.pending_button != BTN_NONE || this->temp_presses_left_ > 0)
+      if (this->store_.pending_button != BTN_NONE || this->temp_presses_left_ > 0 || this->temp_phase_ != TP_IDLE)
         return;
       if (this->in_temp_menu_()) {
         this->press_button(BTN_MODE);
@@ -250,6 +250,7 @@ void BalboaGS::check_water_candidate_() {
 }
 
 void BalboaGS::publish_target_(float t) {
+  this->last_target_seen_ms_ = millis();
   if (t == this->target_temperature_)
     return;
   this->target_temperature_ = t;
@@ -275,14 +276,16 @@ void BalboaGS::set_target_temperature(float temperature) {
   temperature = std::max(TEMP_MIN, std::min(TEMP_MAX, temperature));
   this->desired_target_ = temperature;
   this->verify_attempts_ = 0;
-  this->awaiting_readout_ = false;
+  this->readout_retries_ = 0;
+  if (this->temp_phase_ != TP_IDLE) {
+    // En ändring pågår redan: uppdatera bara målet, avläsningen efteråt rättar
+    ESP_LOGI(TAG, "Nytt mål %.1f medan en ändring pågår", temperature);
+    return;
+  }
   if (std::isnan(this->target_temperature_)) {
-    // Okänd måltemperatur: ett tryck visar den, sedan planeras resten vid kontrollen
     ESP_LOGI(TAG, "Måltemperaturen är okänd, läser av den innan ändring till %.1f", temperature);
-    if (this->temp_presses_left_ == 0 && this->store_.pending_button == BTN_NONE)
-      this->press_button(BTN_TEMP_UP);
-    this->awaiting_readout_ = true;
-    this->verify_at_ms_ = millis() + VERIFY_DELAY_MS;
+    this->temp_phase_ = TP_WAIT_CLOSE;
+    this->phase_ms_ = millis();
     return;
   }
   this->plan_temperature_steps_();
@@ -291,53 +294,73 @@ void BalboaGS::set_target_temperature(float temperature) {
 void BalboaGS::plan_temperature_steps_() {
   const float diff = this->desired_target_ - this->target_temperature_;
   if (fabsf(diff) < 0.25f) {
+    ESP_LOGI(TAG, "Måltemperatur %.1f bekräftad", this->target_temperature_);
     this->desired_target_ = NAN;
-    this->temp_presses_left_ = 0;
+    this->temp_phase_ = TP_IDLE;
     return;
   }
   this->temp_direction_ = diff > 0 ? 1 : -1;
   // Ett väcktryck om panelen inte redan är i inställningsläget, sedan ett tryck per 0,5 °C
   this->temp_presses_left_ = (this->in_temp_menu_() ? 0 : 1) + (uint8_t) lroundf(fabsf(diff) * 2.0f);
   this->last_temp_press_ms_ = 0;
-  this->verify_at_ms_ = 0;
+  this->temp_phase_ = TP_PRESSING;
   ESP_LOGI(TAG, "Ändrar måltemperatur %.1f -> %.1f (%u tryck)", this->target_temperature_, this->desired_target_,
            this->temp_presses_left_);
 }
 
+void BalboaGS::start_readout_() {
+  // Panelen är utanför inställningsläget: ett tryck visar måltemperaturen utan att ändra den
+  this->press_button(BTN_TEMP_UP);
+  this->temp_phase_ = TP_READOUT;
+  this->phase_ms_ = millis();
+}
+
 void BalboaGS::verify_temperature_() {
-  if (std::isnan(this->desired_target_) || this->verify_at_ms_ == 0)
+  if (this->temp_phase_ == TP_IDLE || this->temp_phase_ == TP_PRESSING)
     return;
   if (this->temp_presses_left_ > 0 || this->store_.pending_button != BTN_NONE)
     return;
   const uint32_t now = millis();
-  if ((int32_t) (now - this->verify_at_ms_) < 0)
+
+  if (this->temp_phase_ == TP_WAIT_CLOSE) {
+    const bool menu_closed = !this->temp_menu_flag_ && now - this->last_temp_button_ms_ >= MENU_CLOSE_MS;
+    if (menu_closed || now - this->phase_ms_ >= WAIT_CLOSE_TIMEOUT_MS)
+      this->start_readout_();
     return;
-  this->verify_at_ms_ = 0;
-  if (std::isnan(this->target_temperature_)) {
-    ESP_LOGW(TAG, "Kunde inte läsa av måltemperaturen, ger upp ändringen till %.1f", this->desired_target_);
-    this->desired_target_ = NAN;
+  }
+
+  // TP_READOUT: vänta tills panelen visat måltemperaturen
+  if (now - this->phase_ms_ < READOUT_MS)
+    return;
+  if (this->last_target_seen_ms_ < this->phase_ms_ || std::isnan(this->target_temperature_)) {
+    if (this->readout_retries_ >= VERIFY_MAX_ATTEMPTS) {
+      ESP_LOGW(TAG, "Kunde inte läsa av måltemperaturen, ger upp ändringen till %.1f", this->desired_target_);
+      this->desired_target_ = NAN;
+      this->temp_phase_ = TP_IDLE;
+      return;
+    }
+    this->readout_retries_++;
+    this->temp_phase_ = TP_WAIT_CLOSE;  // nytt försök när panelen lämnat menyn
+    this->phase_ms_ = now;
     return;
   }
   if (fabsf(this->desired_target_ - this->target_temperature_) < 0.25f) {
     ESP_LOGI(TAG, "Måltemperatur %.1f bekräftad", this->target_temperature_);
     this->desired_target_ = NAN;
-    return;
-  }
-  if (this->awaiting_readout_) {
-    this->awaiting_readout_ = false;  // första avläsningen, inte en rättning
-    this->plan_temperature_steps_();
+    this->temp_phase_ = TP_IDLE;
     return;
   }
   if (this->verify_attempts_ >= VERIFY_MAX_ATTEMPTS) {
     ESP_LOGW(TAG, "Panelen visar %.1f i stället för %.1f efter %u rättningar, ger upp", this->target_temperature_,
              this->desired_target_, this->verify_attempts_);
     this->desired_target_ = NAN;
+    this->temp_phase_ = TP_IDLE;
     return;
   }
   this->verify_attempts_++;
   ESP_LOGW(TAG, "Panelen visar %.1f i stället för %.1f, rättar (försök %u)", this->target_temperature_,
            this->desired_target_, this->verify_attempts_);
-  this->plan_temperature_steps_();
+  this->plan_temperature_steps_();  // panelen är i inställningsläget, så inget väcktryck
 }
 
 bool BalboaGS::in_temp_menu_() const {
@@ -374,8 +397,11 @@ void BalboaGS::handle_temperature_steps_() {
   this->last_temp_press_ms_ = now;
   this->press_button(this->temp_direction_ > 0 ? BTN_TEMP_UP : BTN_TEMP_DOWN);
   this->temp_presses_left_--;
-  if (this->temp_presses_left_ == 0 && !std::isnan(this->desired_target_))
-    this->verify_at_ms_ = now + VERIFY_DELAY_MS;  // kontrollera när panelen hunnit visa resultatet
+  if (this->temp_presses_left_ == 0 && this->temp_phase_ == TP_PRESSING) {
+    // Kontrollera med en ny avläsning när panelen lämnat inställningsläget
+    this->temp_phase_ = TP_WAIT_CLOSE;
+    this->phase_ms_ = now;
+  }
 }
 
 void BalboaGS::decode_frame_(const uint8_t *bits) {
