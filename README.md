@@ -17,7 +17,7 @@ The component sits between the panel and the controller on the panel's RJ45 cabl
 | Water temperature | sensor | Only accepted after it has been shown steadily for 3 s, so the set point is never mistaken for it |
 | Target temperature | sensor | Read when the panel shows the set point |
 | Display | text sensor | What the panel shows, e.g. `37.5C` or `12:34` |
-| Heater, pump 1, pump 2, blower, light, filtration, filter cycle 1/2, standard mode, economy mode | binary sensors | Decoded from the display bus |
+| Heater, pump 1, pump 2, blower, light, filtration, filter cycle 1/2, standard mode, economy mode | binary sensors | Decoded from the display bus. The heater keeps its previous state while the panel shows the set point, because the panel lights the heat icon then even when the heater is off |
 | Panel connection | binary sensor | Off if no frames have been received for 2 s |
 | Raw bits 29–71 | text sensor | Diagnostics for mapping unknown bits |
 | Target temperature control | `number` (template) | Steps the set point in 0.5 °C increments |
@@ -55,7 +55,7 @@ With a network cable tester across the two cables, pins 1, 2, 4, 5, 6, 7 and 8 s
 
    ```yaml
    external_components:
-     - source: github://pointlevel/balboa-gs-esphome@v0.1.0
+     - source: github://pointlevel/balboa-gs-esphome@v0.1.1
        components: [balboa_gs]
    ```
 
@@ -119,7 +119,7 @@ The panel and controller communicate over a synchronous serial bus. The controll
 - Status bits used (VL801D): 30 time menu · 36/37 filter cycle 1/2 · 39 heater · 40 set point shown · 42 blower · 43 filtration · 47 light · 48/49 pump 1/2 · 59 standard mode · 60 economy mode · 65 Mode/Prog (1 = not in the menu).
 - Button codes: Mode `1000` · Pump 1 `1001` · Pump 2 `1010` · Light `1011` · Time `1100` · Blower `1101` · Temp up `1110` · Temp down `1111`.
 
-The set point is recognised by bit 40. As a fallback, a value that appears both before and after a display blink also counts as the set point. A frame is used only after it has been received identically three times in a row.
+The set point is recognised by bit 40. While bit 40 is set, the panel also lights the heater bit (39) whether or not the heater runs, so the heater sensor keeps its previous state until the panel leaves the set-point display. As a fallback, a value that appears both before and after a display blink also counts as the set point. A frame is used only after it has been received identically three times in a row.
 
 The **heat mode** selector presses Temp up (which only wakes the panel), then Mode/Prog. It then waits about 4.5 s for the panel to leave the menu and checks bits 59/60. This repeats until the mode matches, at most 4 times. Sleep is assumed when neither the standard nor the economy bit is set.
 

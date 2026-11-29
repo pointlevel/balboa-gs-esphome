@@ -399,8 +399,11 @@ void BalboaGS::decode_frame_(const uint8_t *bits) {
       this->display_sensor_->publish_state(display);
   }
 
-  for (auto &bs : this->bit_sensors_)
+  for (auto &bs : this->bit_sensors_) {
+    if (bs.bit == BIT_HEATER && temp_menu)
+      continue;  // falsk värmepuls i inställningsläget, behåll förra värdet
     bs.sensor->publish_state(bits[bs.bit] != 0);  // binärsensorer publicerar bara vid ändring
+  }
 
   if (this->raw_bits_sensor_ != nullptr) {
     // Bit 29-71 som 0/1 i grupper om tio, för att kartlägga okända bitar

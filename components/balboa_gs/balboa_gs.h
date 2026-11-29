@@ -19,9 +19,12 @@ static const uint8_t TOTAL_BITS = 75;
 static const uint8_t BUFFER_SIZE = 76;
 static const uint32_t NEW_CYCLE_US = 5000;  // tystnad som markerar ny cykel
 static const uint8_t BIT_TIME_MENU = 30;
-static const uint8_t BIT_MODE_PROG = 65;
+static const uint8_t BIT_MODE_PROG = 65;  // 1 = inte i Mode/Prog-menyn
 static const uint8_t BIT_STANDARD = 59;
-static const uint8_t BIT_ECONOMY = 60;  // 1 = inte i Mode/Prog-menyn
+static const uint8_t BIT_ECONOMY = 60;
+// Värmebiten tänds även medan panelen visar inställd temperatur (bit 40),
+// fast elementet inte går. Under den tiden behålls värmesensorns förra värde.
+static const uint8_t BIT_HEATER = 39;
 
 // Knappkoder, bit 72 är mest signifikant (från Shuraxxx-forken).
 enum ButtonCode : uint8_t {

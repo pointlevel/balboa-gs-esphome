@@ -24,7 +24,7 @@ esp8266:
   board: d1_mini            # use d1_mini_pro for the Pro version
 
 external_components:
-  - source: github://pointlevel/balboa-gs-esphome@v0.1.0
+  - source: github://pointlevel/balboa-gs-esphome@v0.1.1
     components: [balboa_gs]
 
 logger:
