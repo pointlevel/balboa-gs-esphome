@@ -175,6 +175,20 @@ button:
     entity_category: config
     on_press:
       - lambda: 'id(spa).press_button(esphome::balboa_gs::BTN_TIME);'
+  # Raw Warm/Cool presses, needed only to set the clock and filter times
+  # (see README). Normal temperature changes use Temp upp/ner.
+  - platform: template
+    name: "Warm (tryck)"
+    icon: mdi:chevron-up
+    entity_category: config
+    on_press:
+      - lambda: 'id(spa).press_button(esphome::balboa_gs::BTN_TEMP_UP);'
+  - platform: template
+    name: "Cool (tryck)"
+    icon: mdi:chevron-down
+    entity_category: config
+    on_press:
+      - lambda: 'id(spa).press_button(esphome::balboa_gs::BTN_TEMP_DOWN);'
   - platform: template
     name: "Temp ner"
     icon: mdi:thermometer-minus

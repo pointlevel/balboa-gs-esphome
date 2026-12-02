@@ -17,13 +17,13 @@ The component sits between the panel and the controller on the panel's RJ45 cabl
 | Water temperature | sensor | Only accepted after it has been shown steadily for 3 s, so the set point is never mistaken for it |
 | Target temperature | sensor | Read when the panel shows the set point |
 | Display | text sensor | What the panel shows, e.g. `37.5C` or `12:34` |
-| Heater, pump 1, pump 2, blower, light, filtration, filter cycle 1/2, standard mode, economy mode | binary sensors | Decoded from the display bus. The heater keeps its previous state while the panel shows the set point, because the panel lights the heat icon then even when the heater is off |
+| Heater, pump 1, pump 2, blower, light, filtration, filter cycle 1/2, standard mode, economy mode | binary sensors | Decoded from the display bus. The heater keeps its previous state while the panel shows the set point, because the panel lights the heat icon then even when the heater is off. Filtration and filter cycle 1/2 are on for as long as the panel considers a filter cycle running, which follows the programmed times (see [Clock and filter cycles](#clock-and-filter-cycles)) |
 | Panel connection | binary sensor | Off if no frames have been received for 2 s |
 | Raw bits 29–71 | text sensor | Diagnostics for mapping unknown bits |
 | Target temperature control | `number` (template) | Steps the set point in 0.5 °C increments, then reads the panel back and corrects it if a press was missed (up to 3 corrections). A full change takes about 6–10 s |
 | Temp up / down | buttons (template) | One press = one 0.5 °C step. The extra "wake" press the panel needs is sent automatically, and the result is verified like the target temperature control |
 | Heat mode | `select` (template) | Standard / Economy / Sleep, verified against the status bits |
-| Light, pump 1, pump 2, blower, Mode, Time | buttons (template) | Same as pressing the panel button |
+| Light, pump 1, pump 2, blower, Mode, Time, Warm, Cool | buttons (template) | Same as pressing the panel button. The raw Warm/Cool buttons bypass the set-point logic and are only needed for the clock and filter menus |
 | Estimated power and energy | template sensors | Optional, calculated from the status bits and updated as soon as the heater, a pump or the blower changes (see the example) |
 
 ## Hardware
@@ -117,16 +117,28 @@ The panel and controller communicate over a synchronous serial bus. The controll
 
 - Bits 1–28 hold four 7-segment characters (MSB first, last character first).
 - Status bits used (VL801D): 30 time menu · 36/37 filter cycle 1/2 · 39 heater · 40 set point shown · 42 blower · 43 filtration · 47 light · 48/49 pump 1/2 · 59 standard mode · 60 economy mode · 65 Mode/Prog (1 = not in the menu).
+- Bits seen while the panel shows a time (clock or filter menu), not decoded by the component: 50 STOP · 58 START · 61 AM · 63 PM. The 7-segment digits are always 12-hour, so these bits are the only way to tell morning from evening. Watch them in *Raw bits* (bit *n* is character *n* − 29, not counting the spaces).
 - Button codes: Mode `1000` · Pump 1 `1001` · Pump 2 `1010` · Light `1011` · Time `1100` · Blower `1101` · Temp up `1110` · Temp down `1111`.
 
 The set point is recognised by bit 40. While bit 40 is set, the panel also lights the heater bit (39) whether or not the heater runs, so the heater sensor keeps its previous state until the panel leaves the set-point display. As a fallback, a value that appears both before and after a display blink also counts as the set point. A frame is used only after it has been received identically three times in a row.
 
 The **heat mode** selector presses Temp up (which only wakes the panel), then Mode/Prog. It then waits about 4.5 s for the panel to leave the menu and checks bits 59/60. This repeats until the mode matches, at most 4 times. Sleep is assumed when neither the standard nor the economy bit is set.
 
+## Clock and filter cycles
+
+The panel uses a 12-hour clock, and so do the filter-cycle times. Each of the five times (clock, start and stop for both cycles) has its own AM/PM flag, and the display does not show it. A stop time on the wrong half of the day does not cause an error: the cycle simply runs until that time comes round, for example from 20:00 until 10:00 the next morning. If *Filtration* stays on for 12 hours or more, check the AM/PM flags.
+
+Sequences on the VL801D (Warm/Cool are the panel's temperature buttons, or the raw *Warm*/*Cool* buttons in the example):
+
+- **Clock:** Time, Mode/Prog, then Warm. The time runs forward, slowly at first and then faster. Press Warm again to stop, then Time to confirm. Running forward past 12:00 switches between AM and PM, so a clock that is 12 hours off is fixed by running it a full half day.
+- **Filter cycles:** Time, Mode/Prog, Mode/Prog within 3 s. The panel shows START for filter cycle 1. Warm or Cool starts the time running and a second press stops it. Mode/Prog steps through STOP 1, START 2 and STOP 2, and a final Mode/Prog saves and leaves the menu. Crossing 12:00 toggles AM/PM here as well. The menu does not time out on its own.
+
+The factory times are 8:00–10:00 AM and 8:00–10:00 PM. A press is occasionally missed, so read the display, and bits 36/37, 50/58 and 61/63, after every step. GS systems lose the clock after a power cut, so check the AM/PM flags again afterwards.
+
 ## Limitations
 
 - Pump 1 speed (low/high) cannot be read from the bus.
-- Time of day and filter-cycle times cannot be set from Home Assistant; use the panel. GS systems lose the clock after a power cut.
+- There is no built-in helper for the clock and filter times. They can be set with the raw buttons as described above, but it takes care because presses are sometimes missed.
 - The estimated power in the example assumes fixed wattages. Adjust the substitutions to your spa's rating plates, or use a real energy meter.
 
 ## Troubleshooting
@@ -136,6 +148,7 @@ The **heat mode** selector presses Temp up (which only wakes the panel), then Mo
 | `has no member named 'step_temperature'` (or similar) when building | ESPHome is using a cached old version. Use a newer tag, or `refresh: 0s` with `@main` |
 | Water temperature jumps to the set point | `setpoint_flag_bit` does not match your panel. Watch *Raw bits* while the panel shows the set point |
 | Button presses are sometimes missed | Set `button_repeat: 2` or `3` |
+| *Filtration* is on for 12 hours or more | A filter stop time is set on the wrong half of the day, see [Clock and filter cycles](#clock-and-filter-cycles) |
 | Panel connection keeps dropping | Weak 5 V supply or a poor RJ45 connection |
 | Panel blank or showing errors after connecting | Switch off and restore the original cable. Check the wiring: pin numbering, and RJ1 to the panel, RJ2 to the controller |
 
